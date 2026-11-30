@@ -24,3 +24,9 @@ dist/
 *.egg-info/
 
 chatbot.db
+chatbot.db-shm
+chatbot.db-wal
+
+.DS_STORE
+
+Docs/

@@ -1,6 +1,6 @@
 import streamlit as st
 from backend import chatbot, get_chat_threads
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, AIMessage
 import uuid
 
 
@@ -59,11 +59,17 @@ for i, thread in enumerate(st.session_state["chat_threads"]):
             for msg in chatbot.get_state(config=CONFIG).values["messages"]:
 
                 if isinstance(msg, HumanMessage):
-                    st.session_state["message_history"].append({"role": "user", "content": msg.content})
-                    continue
+                    st.session_state["message_history"].append({
+                        "role": "user",
+                        "content": msg.content
+                    })
 
-                st.session_state["message_history"].append({"role": "assistant", "content": msg.content})
-            # else:
+                elif isinstance(msg, AIMessage) and not msg.tool_calls:
+                    if msg.content:
+                        st.session_state["message_history"].append({
+                            "role": "assistant",
+                            "content": msg.content
+                        })
                 
 
 
@@ -86,11 +92,14 @@ if user_input:
 
     with st.chat_message("assistant"):
         ai_message = st.write_stream(
-            message_chunk.content for message_chunk, metadata in chatbot.stream(
-                {"messages": [HumanMessage(content=user_input)]},
-                config=CONFIG,
-                stream_mode="messages"
-            )
+        message_chunk.content
+        for message_chunk, metadata in chatbot.stream(
+            {"messages": [HumanMessage(content=user_input)]},
+            config=CONFIG,
+            stream_mode="messages"
         )
-        
+        if metadata["langgraph_node"] == "chat_node"
+        and message_chunk.content
+    )
+            
     st.session_state["message_history"].append({"role": "assistant", "content": ai_message})
