@@ -1,5 +1,5 @@
-from typing import Annotated, TypedDict
-from langchain_core.messages import BaseMessage
+from typing import Annotated, TypedDict, NotRequired
+from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -8,6 +8,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from langchain_community.tools import DuckDuckGoSearchRun
 from langchain_core.tools import tool 
 import sqlite3
+from langgraph.types import interrupt, Command
 
 from config import settings
 
@@ -54,11 +55,53 @@ model = model.bind_tools(tools )
 # --------Chatbot---------
 class ChatState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
+    approved: NotRequired[bool]
 
 
 def chat_node(state: ChatState) -> dict[str, list[BaseMessage]]:
     response = model.invoke(state["messages"])
     return {"messages": [response]}
+
+def human_approval(state: ChatState):
+    last_message = state["messages"][-1]
+    tool_calls = last_message.tool_calls
+
+    decision = interrupt({
+        "question": "Do you approve this tool execution?",
+        "tool_calls": [{"name": tool_call["name"], "args": tool_call["args"]} for tool_call in tool_calls]
+    })
+
+    approved = decision.get("approved", False)
+
+    if approved:
+        return {"approved": True}
+
+    rejection_messages = [
+        ToolMessage(
+            content="The human rejected this tool call. Do not execute it.",
+            tool_call_id=tool_call["id"]
+        )
+        for tool_call in tool_calls
+    ]
+
+    return{
+        "approved": False,
+        "messages": rejection_messages
+    }
+
+
+def route_after_chat(state: ChatState):
+    last_message = state["messages"][-1]
+    if last_message.tool_calls:
+        return "human_approval"
+
+    return END
+
+def route_after_approval(state: ChatState):
+    if state["approved"]:
+        return "tools"
+
+    return "chat_node"  
 
 tool_node = ToolNode(tools)
 
@@ -67,9 +110,11 @@ workflow = StateGraph(ChatState)
 
 workflow.add_node("chat_node", chat_node)
 workflow.add_node("tools", tool_node)
+workflow.add_node("human_approval", human_approval)
 
 workflow.add_edge(START, "chat_node")
-workflow.add_conditional_edges("chat_node", tools_condition)
+workflow.add_conditional_edges("chat_node", route_after_chat)
+workflow.add_conditional_edges("human_approval", route_after_approval)
 workflow.add_edge("tools", "chat_node")
 
 
